@@ -78,6 +78,13 @@
   /* ---------- list view ---------- */
   .toolbar{display:flex;gap:8px;margin-bottom:14px;}
   .toolbar .search{min-width:0;}
+  .search-wrap{position:relative;flex:1;min-width:0;display:flex;}
+  .search-wrap .search{width:100%;padding-right:34px;}
+  .search-clear{
+    position:absolute;right:6px;top:50%;transform:translateY(-50%);
+    width:24px;height:24px;border-radius:50%;border:none;background:var(--line);color:var(--ink-soft);
+    font-size:12px;line-height:1;padding:0;display:flex;align-items:center;justify-content:center;cursor:pointer;
+  }
   .toolbar .btn{flex-shrink:0;}
   .search{
     flex:1;background:#fff;border:1px solid var(--line);border-radius:var(--radius);
@@ -307,7 +314,10 @@
   <!-- ============ LIST VIEW ============ -->
   <div id="listView">
     <div class="toolbar">
-      <input class="search" id="searchInput" type="text" placeholder="号数・タイトル・本文で検索">
+      <div class="search-wrap">
+        <input class="search" id="searchInput" type="text" placeholder="号数・タイトル・本文で検索">
+        <button type="button" class="search-clear hidden" id="searchClearBtn" aria-label="検索ワードをクリア">✕</button>
+      </div>
       <button class="btn ghost" id="importBtn">📥 読込</button>
       <button class="btn seal" id="newIssueBtn">＋ 新規号</button>
     </div>
@@ -917,7 +927,18 @@ document.getElementById('issueList').addEventListener('click', e=>{
     }
   }
 });
-document.getElementById('searchInput').addEventListener('input', renderList);
+(function(){
+  const input = document.getElementById('searchInput');
+  const clearBtn = document.getElementById('searchClearBtn');
+  function syncClear(){ clearBtn.classList.toggle('hidden', !input.value); }
+  input.addEventListener('input', ()=>{ syncClear(); renderList(); });
+  clearBtn.addEventListener('click', ()=>{
+    input.value = '';
+    syncClear();
+    renderList();
+    input.focus();
+  });
+})();
 document.getElementById('newIssueBtn').addEventListener('click', ()=>{
   const iss = blankIssue();
   STATE.issues.push(iss);
