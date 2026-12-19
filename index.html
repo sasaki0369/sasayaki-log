@@ -1273,7 +1273,13 @@ function buildVisitStatsFromSource(visits, reportConfig, lastWeekStart, lastWeek
   const cumStart = (reportConfig && reportConfig.startDate) || '2026-04-01';
   const baseline = (reportConfig && reportConfig.baseline) || {};
   const breakdownMode = (reportConfig && reportConfig.breakdownMode) || {};
-  const arr = visits.filter(v=>v && v.date && v.category);
+  // 訪問録アプリと同じ集計ルール：同じ日に同じ訪問先（分類・訪問先が同じ）を複数回訪れても1回と数える
+  const seenVisit = {};
+  const arr = visits.filter(v=>v && v.date && v.category).filter(v=>{
+    const k = v.date+'|'+v.category+'|'+(v.place||'');
+    if(seenVisit[k]) return false;
+    seenVisit[k] = true; return true;
+  });
   const weekArr = arr.filter(v=>v.date>=lastWeekStart && v.date<=lastWeekEnd);
   const cumArr = arr.filter(v=>v.date>=cumStart && v.date<=lastWeekEnd);
   const allCats = new Set([...Object.keys(baseline), ...arr.map(v=>v.category)]);
