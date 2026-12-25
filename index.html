@@ -513,12 +513,45 @@
     <ul id="catModalListDrink"></ul>
     <button type="button" class="add-row-btn" id="cfgAddDrinkCat">＋ 区分を追加</button>
 
+    <div class="field" style="margin:20px 0 6px;">
+      <label>データのバックアップ</label>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <button type="button" class="btn ghost" id="dataExportBtn">📤 エクスポート</button>
+      <button type="button" class="btn ghost" id="dataImportBtn">📥 インポート</button>
+      <input type="file" id="dataImportFile" accept=".json,application/json" style="display:none;">
+    </div>
+    <label style="display:flex;gap:6px;align-items:center;font-size:12px;color:var(--ink-soft);margin-top:8px;">
+      <input type="checkbox" id="dataExportIllust"> 挿絵も含める（ファイルが大きくなります）
+    </label>
+    <div class="cfg-note" style="margin-top:6px;">号・ネタ帳・設定をJSONファイルで保存／復元できます。</div>
+
     <div class="cfg-note">
       Firebase を設定すると複数端末で同期できます。script タグ内の <code>firebaseConfig</code> に値を入れてください（未設定の場合はこの端末内にのみ保存されます）。
     </div>
     <div class="sticky-actions">
       <button class="btn ghost" id="settingsCloseBtn">閉じる</button>
       <button class="btn seal" id="settingsSaveBtn">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- data (JSON) import modal -->
+<div class="modal-bg hidden" id="dataImportModal" style="z-index:210;">
+  <div class="modal">
+    <h3>バックアップを読み込む</h3>
+    <div id="dataImportSummary" style="font-size:13px;line-height:1.8;margin-bottom:12px;"></div>
+    <label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;margin-bottom:10px;">
+      <input type="radio" name="dataImportMode" value="merge" checked style="margin-top:4px;">
+      <span><b>追加・更新</b>（おすすめ）<br><span style="color:var(--ink-soft);font-size:12px;">同じ号・ネタは上書き、ファイルにないデータは今のまま残します。設定は変更しません。</span></span>
+    </label>
+    <label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;margin-bottom:6px;">
+      <input type="radio" name="dataImportMode" value="replace" style="margin-top:4px;">
+      <span><b>すべて置き換え</b><br><span style="color:var(--ink-soft);font-size:12px;">号・ネタ帳・設定をファイルの内容に入れ替えます。実行前に今のデータを自動でダウンロードします。</span></span>
+    </label>
+    <div class="sticky-actions">
+      <button class="btn ghost" id="dataImportCancelBtn">キャンセル</button>
+      <button class="btn seal" id="dataImportRunBtn">読み込む</button>
     </div>
   </div>
 </div>
@@ -2312,6 +2345,132 @@ function setupIcon(){
   const meta = document.createElement('meta'); meta.name='apple-mobile-web-app-capable'; meta.content='yes';
   document.head.appendChild(meta);
 }
+
+/* ---------- データのエクスポート／インポート（JSON） ---------- */
+function downloadJson(obj, filename){
+  const blob = new Blob([JSON.stringify(obj)], {type:'application/json'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href), 5000);
+}
+function backupFilename(){
+  const d = new Date(), z = n=>String(n).padStart(2,'0');
+  return `sasayaki-log-backup-${d.getFullYear()}${z(d.getMonth()+1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}.json`;
+}
+async function buildBackupObject(includeIllust){
+  if(editorIsOpen()) collectForm();
+  const data = {
+    app: 'sasayaki-log', version: 1, exportedAt: new Date().toISOString(),
+    issues: STATE.issues, ideas: STATE.ideas, settings: STATE.settings
+  };
+  if(includeIllust && fbEnabled && db){
+    const snap = await db.ref('sasayakiLog/illustrations').once('value');
+    data.illustrations = snap.val() || {};
+  }
+  return data;
+}
+document.getElementById('dataExportBtn').addEventListener('click', async ()=>{
+  const btn = document.getElementById('dataExportBtn');
+  const label = btn.textContent;
+  btn.disabled = true; btn.textContent = '作成中…';
+  try{
+    const inc = document.getElementById('dataExportIllust').checked;
+    const data = await buildBackupObject(inc);
+    downloadJson(data, backupFilename());
+    toast(`エクスポートしました（${data.issues.length}号・ネタ${data.ideas.length}件${data.illustrations ? '・挿絵'+Object.keys(data.illustrations).length+'件' : ''}）`);
+  }catch(e){
+    console.error(e);
+    toast('エクスポートに失敗しました');
+  }finally{
+    btn.disabled = false; btn.textContent = label;
+  }
+});
+
+let pendingImport = null;
+document.getElementById('dataImportBtn').addEventListener('click', ()=>{
+  const f = document.getElementById('dataImportFile');
+  f.value = '';
+  f.click();
+});
+document.getElementById('dataImportFile').addEventListener('change', async e=>{
+  const file = e.target.files && e.target.files[0];
+  if(!file) return;
+  try{
+    const data = JSON.parse(await file.text());
+    if(!data || data.app !== 'sasayaki-log' || !Array.isArray(data.issues)){
+      toast('ささやきログのバックアップファイルではありません');
+      return;
+    }
+    data.ideas = Array.isArray(data.ideas) ? data.ideas : [];
+    pendingImport = data;
+    const illN = data.illustrations ? Object.keys(data.illustrations).length : 0;
+    document.getElementById('dataImportSummary').innerHTML =
+      `ファイル：${escHtml(file.name)}<br>号 ${data.issues.length}件 ／ ネタ ${data.ideas.length}件` +
+      (illN ? ` ／ 挿絵 ${illN}件` : '') +
+      (data.exportedAt ? `<br>作成日時：${escHtml(new Date(data.exportedAt).toLocaleString('ja-JP'))}` : '') +
+      `<br><span style="color:var(--ink-soft);font-size:12px;">いまのデータ：号 ${STATE.issues.length}件 ／ ネタ ${STATE.ideas.length}件</span>`;
+    document.querySelector('input[name="dataImportMode"][value="merge"]').checked = true;
+    document.getElementById('dataImportModal').classList.remove('hidden');
+  }catch(err){
+    console.error(err);
+    toast('ファイルを読み込めませんでした');
+  }
+});
+document.getElementById('dataImportCancelBtn').addEventListener('click', ()=>{
+  pendingImport = null;
+  document.getElementById('dataImportModal').classList.add('hidden');
+});
+function mergeById(current, incoming){
+  const map = new Map(current.map(x=>[x.id, x]));
+  incoming.forEach(x=>{ if(x && x.id) map.set(x.id, x); });
+  return Array.from(map.values());
+}
+document.getElementById('dataImportRunBtn').addEventListener('click', async ()=>{
+  const data = pendingImport;
+  if(!data) return;
+  const mode = document.querySelector('input[name="dataImportMode"]:checked').value;
+  const btn = document.getElementById('dataImportRunBtn');
+  if(fbEnabled && !initialSyncDone){ toast('同期が完了してから実行してください'); return; }
+  if(mode === 'replace'){
+    if(data.issues.length === 0){ toast('号が0件のファイルでは置き換えできません'); return; }
+    if(!confirm('現在の号・ネタ帳・設定をファイルの内容で置き換えます。よろしいですか？\n（実行前に現在のデータを自動でダウンロードします）')) return;
+  }
+  btn.disabled = true; btn.textContent = '読み込み中…';
+  try{
+    if(mode === 'replace'){
+      downloadJson(await buildBackupObject(false), 'before-import-' + backupFilename());
+      STATE.issues = data.issues.filter(x=>x && x.id);
+      STATE.ideas = data.ideas.filter(x=>x && x.id);
+      if(data.settings) STATE.settings = data.settings;
+    }else{
+      STATE.issues = mergeById(STATE.issues, data.issues);
+      STATE.ideas = mergeById(STATE.ideas, data.ideas);
+    }
+    sanitizeAllIssuesBodyHtml();
+    if(data.illustrations){
+      const ids = Object.keys(data.illustrations);
+      if(fbEnabled && db){
+        await Promise.all(ids.map(id=>db.ref('sasayakiLog/illustrations/'+id).set(data.illustrations[id])));
+      }else{
+        ids.forEach(id=>{ try{ localStorage.setItem(illustLocalKey(id), JSON.stringify(data.illustrations[id])); }catch(e){} });
+      }
+    }
+    persist();
+    renderList();
+    if(!document.getElementById('ideaView').classList.contains('hidden')) renderIdeaList();
+    document.getElementById('dataImportModal').classList.add('hidden');
+    document.getElementById('settingsModal').classList.add('hidden');
+    pendingImport = null;
+    toast(`インポートしました（号${data.issues.length}件・ネタ${data.ideas.length}件）`);
+  }catch(e){
+    console.error(e);
+    toast('インポートに失敗しました');
+  }finally{
+    btn.disabled = false; btn.textContent = '読み込む';
+  }
+});
 
 /* ---------- init ---------- */
 function init(){
